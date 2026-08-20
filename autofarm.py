@@ -1504,15 +1504,29 @@ class FarmControlMod(loader.Module):
         await utils.answer(message, f"🏖️ Приоритет для {emoji} установлен: <b>{text}</b>")
         return True
 
+    @staticmethod
+    def _get_reply_to_msg_id(message) -> Optional[int]:
+        # Совместимо со старой (reply_to_msg_id) и новой (reply_to.reply_to_msg_id) версиями herokutl
+        rid = getattr(message, "reply_to_msg_id", None)
+        if not rid:
+            reply_to = getattr(message, "reply_to", None)
+            if reply_to is not None:
+                rid = getattr(reply_to, "reply_to_msg_id", None)
+        if rid:
+            try:
+                return int(rid)
+            except (TypeError, ValueError):
+                return None
+        return None
+
     async def _handle_limits_setup_reply(self, message: Message) -> bool:
         pending = self._state.get("limits_pending", {})
         if not pending:
             return False
 
         sender_id = getattr(message, "sender_id", None)
-        if sender_id and int(sender_id) != int(self._self_id):
-            return False
-        if not getattr(message, "out", False):
+        is_own = sender_id is not None and int(sender_id) == int(self._self_id)
+        if not is_own and not getattr(message, "out", False):
             return False
 
         msg_chat = int(getattr(message, "chat_id", 0) or 0)
@@ -1520,20 +1534,12 @@ class FarmControlMod(loader.Module):
         if not pending_chat or msg_chat != pending_chat:
             return False
 
-        rep = None
-        try:
-            rep = await message.get_reply_message()
-        except Exception:
-            rep = None
-        reply_to_id = int(getattr(message, "reply_to_msg_id", 0) or 0)
-        rep_id = int(getattr(rep, "id", 0) or 0) if rep else 0
-        if not reply_to_id and not rep_id:
+        reply_to_id = self._get_reply_to_msg_id(message)
+        if not reply_to_id:
             return False
 
         prompt_id = int(pending.get("prompt_msg_id", 0) or 0)
-        if prompt_id and reply_to_id and reply_to_id != prompt_id:
-            return False
-        if prompt_id and not reply_to_id and rep_id and rep_id != prompt_id:
+        if prompt_id and reply_to_id != prompt_id:
             return False
 
         step = pending.get("step")
